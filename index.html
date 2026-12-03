@@ -152,6 +152,27 @@ p.lead{color:var(--soft);margin:0 0 12px;font-size:.9rem}
 .ach .ic{font-size:1.5rem}.ach .mid{flex:1;min-width:0}.ach small{color:var(--soft);display:block}
 .bar{display:block;height:6px;border-radius:99px;background:var(--rule);overflow:hidden;margin-top:5px}.bar span{display:block;height:100%;background:var(--accent)}
 .note{font-size:.84rem;color:var(--soft);max-width:520px}
+/* Launchpad Bank */
+.bnotice{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px;padding:12px 16px;border-radius:18px;
+  background:linear-gradient(135deg,rgba(255,196,0,.18),rgba(255,120,0,.12));border:1px solid rgba(255,160,0,.45);font-weight:600}
+.bnotice.red{background:linear-gradient(135deg,rgba(255,60,60,.2),rgba(255,0,80,.1));border-color:rgba(255,70,70,.55)}
+.bnotice span{flex:1;min-width:200px}
+.bscore{margin:6px 0 12px}
+.bscore .bar{position:relative;height:12px;border-radius:999px;background:linear-gradient(90deg,#e5484d,#f5a524 40%,#46a758 75%,#2f9e44)}
+.bscore .pin{position:absolute;top:-5px;width:6px;height:22px;margin-left:-3px;border-radius:3px;background:var(--fg,#111);box-shadow:0 0 0 2px var(--bg,#fff)}
+.bscore .ends{display:flex;justify-content:space-between;font-size:.75rem;opacity:.7;margin-top:4px}
+.bills{display:grid;gap:10px;margin:10px 0}
+.bill{padding:12px 14px;border-radius:16px;border:1px solid rgba(127,127,127,.25);background:rgba(127,127,127,.06)}
+.bill.grace{border-color:rgba(255,70,70,.6);background:rgba(255,60,60,.08)}
+.bill.soon{border-color:rgba(255,160,0,.55)}
+.bill .btop{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.bill .acts{margin-top:8px}
+.bill input{width:110px}
+.loanbox{padding:12px 14px;border-radius:16px;border:1px dashed rgba(127,127,127,.4);margin:10px 0}
+.loanbox select,.loanbox input{margin-right:6px}
+.curswitch{display:inline-flex;gap:4px;padding:4px;border-radius:999px;background:rgba(127,127,127,.12);margin:0 0 12px}
+.curswitch button{border:0;background:none;padding:6px 14px;border-radius:999px;font:inherit;font-weight:700;cursor:pointer;color:inherit}
+.curswitch button[aria-pressed=true]{background:var(--accent,#3b82f6);color:#fff}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:50;padding:12px 18px;border-radius:999px;font-weight:700;color:#fff;
   background:var(--good);box-shadow:0 12px 30px -10px rgba(0,0,0,.45);max-width:calc(100vw - 32px);text-align:center}
 .toast.bad{background:var(--bad)}
@@ -359,7 +380,9 @@ function call(body){
   return sb.functions.invoke("profile", { body: body }).then(function(r){
     if (r.error) {
       var c = r.error.context;
-      if (c && c.json) return c.json().then(function(j){ var e = new Error(j && j.error || "Something went wrong."); e.check = j && j.check; throw e; },
+      if (c && c.json) return c.json().then(function(j){ var e = new Error(j && j.error || "Something went wrong."); e.check = j && j.check;
+          if (j && j.bankLocked) { e.bankLocked = true; setTimeout(openBank, 900); }
+          throw e; },
         function(){ throw new Error("Couldn't reach the shop."); });
       throw new Error("Couldn't reach the shop.");
     }
@@ -503,6 +526,16 @@ function actionBtn(it){
   if (it.rotating && !featured(it)) { b.textContent = "Not in this week's shop"; b.disabled = true; return b; }
   if (!styleOk(it)) { b.textContent = "Unlock the " + BY["cs:" + it.style].name + " first"; b.disabled = true; return b; }
   var p = priceOf(it), needP = Math.max(0, p.p - S.pts), needL = Math.max(0, p.lp - S.pounds);
+  if (needP && !needL && cardLeft() >= p.p) {
+    /* not enough pence, but the credit card can cover it: tap twice to put it on the card */
+    b.className = "btn ghost"; b.textContent = "💳 Need " + money(needP, 0) + " more - pay with card?";
+    b.title = "Put " + p.p.toLocaleString() + "p on your credit card. You pay it back after Monday's bill.";
+    b.onclick = function(){
+      if (armed !== "card:" + it.id) { armed = "card:" + it.id; b.className = "btn armed"; b.textContent = "Sure? Put " + p.p.toLocaleString() + "p on the card"; return; }
+      armed = null; b.disabled = true; go("buy", it, { card:true });
+    };
+    return b;
+  }
   if (needP || needL) { b.textContent = "Need " + money(needP, needL) + " more"; b.disabled = true; return b; }
   return payCard(it, p);
 }
@@ -553,11 +586,12 @@ function isWearing(it){
   if (it.part === "char") { var c = l.chars[it.style]; return l.style === it.style && (/Color$/.test(it.opt) ? c.colors[it.opt] : c.parts[it.opt]) === it.v; }
   return false;
 }
-function go(action, it){
-  call({ action: action, item: it.id }).then(function(st){
+function go(action, it, extra){
+  call(Object.assign({ action: action, item: it.id }, extra || {})).then(function(st){
     var bought = action === "buy";
     S = st; trial = clone(S.look); HEHAvatar.applyTheme(trial); paintChips();
-    if (bought) { toast("Unlocked: " + it.name + "! 🎉"); loadCounts(); }
+    if (extra && extra.card) { BANK.bank = null; loadBank(); }
+    if (bought) { toast("Unlocked: " + it.name + "!" + (extra && extra.card ? " 💳 Paid with your card." : " 🎉")); loadCounts(); }
     else toast("Wearing " + it.name + ".");
     paintHero(); render();
   }).catch(function(e){ toast(e.message, true); paintHero(); });
@@ -995,7 +1029,148 @@ function tabWallet(v){
   call({ action:"statement" }).then(function(d){ STMT = d; if (document.body.contains(host)) draw(); }, function(){});
 }
 /* ---------- the bank: savings account, the rich list, the advent calendar ---------- */
-var BANK = { sav:null, rich:null, adv:null, busy:false };
+var BANK = { sav:null, rich:null, adv:null, busy:false, bank:null, notice:null };
+function cardLeft(){ var b = BANK.bank; return b && !b.locked && !(b.noCreditUntil && new Date(b.noCreditUntil) > new Date()) ? Math.max(0, b.cardLimit - b.cardUsed) : 0; }
+function loadBank(){
+  return call({ action:"bank" }).then(function(d){ BANK.bank = d; if (typeof d.pts === "number" && S) { S.pts = d.pts; paintChips(); } paintNotice(d); return d; }, function(){ return null; });
+}
+function openBank(){
+  if (!S) return;
+  view.tab = "wallet"; render();
+  setTimeout(function(){ var a = document.getElementById("bank"); if (a) a.scrollIntoView({ behavior:"smooth", block:"start" }); }, 60);
+}
+function bDate(s){ return new Date(s).toLocaleDateString([], { weekday:"short", day:"numeric", month:"short" }); }
+function bDays(s){ return Math.ceil((new Date(s) - Date.now()) / 86400000); }
+function bWhen(r){
+  if (r.status === "grace") { var g = bDays(r.graceUntil); return "OVERDUE - pay it " + (g <= 1 ? "today" : "within " + g + " days") + " or the bank collects it"; }
+  var d = bDays(r.due); return d <= 0 ? "due today" : d === 1 ? "due tomorrow" : "due in " + d + " days (" + bDate(r.due) + ")";
+}
+/* The reminder at the top of the Shop: from 5 days before a bill is due, every time. */
+function paintNotice(d){
+  var old = document.getElementById("bnotice"); if (old) old.remove();
+  var rs = (d && d.reminders) || []; if (!rs.length) return;
+  var main = document.getElementById("main"), hero = document.getElementById("hero"); if (!main || !hero) return;
+  var red = rs.some(function(r){ return r.status === "grace"; });
+  var n = h("div", "bnotice" + (red ? " red" : "")); n.id = "bnotice"; n.setAttribute("role", "alert");
+  var tot = rs.reduce(function(a, r){ return a + Number(r.amount); }, 0);
+  n.appendChild(h("span", null, (red ? "⛔ " : "🔔 ") + (rs.length === 1 ? "Your " + rs[0].kind + " bill of " + Number(rs[0].amount).toLocaleString() + "p is " + bWhen(rs[0])
+    : rs.length + " bank bills (" + tot.toLocaleString() + "p) - the first is " + bWhen(rs[0])) + "." + (red ? " No spending until it's paid." : "")));
+  var b = h("button", "btn" + (red ? "" : " ghost"), "Pay now"); b.type = "button"; b.onclick = openBank; n.appendChild(b);
+  main.insertBefore(n, hero);
+}
+function bankSection(v){
+  var a = h("div"); a.id = "bank"; v.appendChild(a);
+  a.appendChild(h("h2", "sec", "💳 Launchpad Bank"));
+  a.appendChild(h("p", "lead", "A credit card and loans, like a real bank. Card spending is billed every Monday and due the Monday after. Pay on time and your credit score goes up; pay late and it drops, 10% is added and you can't spend until it's paid. After 2 late days the bank takes what you owe: pence, then savings, then Pounds, then your rarest items."));
+  var host = h("div"); a.appendChild(host);
+  var loanW = 1, loanAmt = "";
+  function done(d, msg){ BANK.bank = d; S.pts = d.pts; paintChips(); paintNotice(d); draw(); if (msg) toast(msg); }
+  function draw(){
+    host.textContent = "";
+    var b = BANK.bank;
+    if (!b) { host.appendChild(h("p", "empty", "Opening the bank…")); return; }
+    var stopped = b.noCreditUntil && new Date(b.noCreditUntil) > new Date();
+    if (b.locked) { var lk = h("div", "bnotice red"); lk.appendChild(h("span", null, "⛔ A bill is overdue, so buying, saving and trading are stopped until it's paid. Pay it below before the grace days end, or the bank collects it.")); host.appendChild(lk); }
+    else if (stopped) { var st = h("div", "bnotice"); st.appendChild(h("span", null, "Your card and loans are stopped until " + bDate(b.noCreditUntil) + ", after a debt the bank had to write off.")); host.appendChild(st); }
+    /* credit score */
+    var sc = h("div", "bscore");
+    var word = b.score >= 750 ? "Excellent" : b.score >= 670 ? "Good" : b.score >= 580 ? "Fair" : "Poor";
+    var t = h("p"); t.appendChild(h("b", null, "Credit score: " + b.score + " - " + word)); sc.appendChild(t);
+    var bar = h("div", "bar"), pin = h("i", "pin"); pin.style.left = Math.max(0, Math.min(100, (b.score - 300) / 5.5)) + "%"; bar.appendChild(pin); sc.appendChild(bar);
+    var ends = h("div", "ends"); ends.appendChild(h("span", null, "300")); ends.appendChild(h("span", null, "850")); sc.appendChild(ends);
+    bar.setAttribute("role", "img"); bar.setAttribute("aria-label", "Credit score " + b.score + " out of 850");
+    host.appendChild(sc);
+    var port = h("div", "stkport");
+    [["Card spent", Number(b.cardUsed).toLocaleString() + "p of " + Number(b.cardLimit).toLocaleString() + "p"],
+     ["Not billed yet", Number(b.unbilled).toLocaleString() + "p"],
+     ["You could borrow", stopped ? "-" : "up to " + Number(b.loanLimit).toLocaleString() + "p"],
+     ["Your pence", S.pts.toLocaleString() + "p"]]
+      .forEach(function(x){ var d = h("div"); d.appendChild(h("small", null, x[0])); d.appendChild(h("b", null, x[1])); port.appendChild(d); });
+    host.appendChild(port);
+    host.appendChild(h("p", "note", "A higher score means a bigger card limit and bigger loans. On time: +15 · in the grace days: +5 · late: −40 · collected: −80."));
+
+    /* bills */
+    host.appendChild(h("h3", null, "Bills to pay"));
+    var bills = b.bills || [];
+    if (!bills.length) host.appendChild(h("p", "empty", "Nothing to pay. 🎉"));
+    else {
+      var bl = h("div", "bills");
+      bills.forEach(function(r){
+        var soon = r.status === "open" && bDays(r.due) <= 5;
+        var c = h("div", "bill" + (r.status === "grace" ? " grace" : soon ? " soon" : ""));
+        var top = h("div", "btop"); top.appendChild(h("b", null, (r.kind === "loan" ? "🏦 " : "💳 ") + (r.note || (r.kind === "loan" ? "Loan" : "Card bill"))));
+        top.appendChild(h("b", null, Number(r.amount).toLocaleString() + "p")); c.appendChild(top);
+        c.appendChild(h("small", null, bWhen(r)));
+        var acts = h("div", "acts");
+        var all = h("button", "btn", "Pay " + Number(r.amount).toLocaleString() + "p"); all.type = "button";
+        var part = h("input"); part.type = "number"; part.min = "1"; part.step = "1"; part.placeholder = "Part"; part.setAttribute("aria-label", "Pay part of this bill, in pence");
+        var pp = h("button", "btn ghost", "Pay part"); pp.type = "button";
+        function pay(amount){
+          all.disabled = pp.disabled = true;
+          call({ action:"bankPay", id:r.id, amount: amount }).then(function(d){ done(d, amount ? "Paid " + amount.toLocaleString() + "p." : "Bill paid! ✅"); },
+            function(e){ all.disabled = pp.disabled = false; toast(e.message, true); });
+        }
+        all.onclick = function(){ pay(null); };
+        pp.onclick = function(){ var n = Math.floor(Number(part.value)); if (!(n > 0)) { part.focus(); return; } pay(n); };
+        acts.appendChild(all); acts.appendChild(part); acts.appendChild(pp); c.appendChild(acts);
+        bl.appendChild(c);
+      });
+      host.appendChild(bl);
+    }
+
+    /* loan */
+    var hasLoan = bills.some(function(r){ return r.kind === "loan"; });
+    host.appendChild(h("h3", null, "Borrow pence"));
+    if (hasLoan) host.appendChild(h("p", "note", "Pay back your loan before taking another."));
+    else if (b.locked || stopped) host.appendChild(h("p", "note", "No loans just now."));
+    else if (b.loanLimit < 10) host.appendChild(h("p", "note", "Your credit score is too low to borrow. Pay bills on time to raise it."));
+    else {
+      var lb = h("div", "loanbox");
+      lb.appendChild(h("p", "note", "Loans cost 10% a week, added up each week. Borrow 10p to " + Number(b.loanLimit).toLocaleString() + "p."));
+      var amt = h("input"); amt.type = "number"; amt.min = "10"; amt.max = String(b.loanLimit); amt.step = "1"; amt.placeholder = "Pence"; amt.value = loanAmt; amt.setAttribute("aria-label", "How many pence to borrow");
+      var wk = h("select"); wk.setAttribute("aria-label", "For how many weeks");
+      [1, 2, 3, 4].forEach(function(n){ var o = h("option", null, n + " week" + (n === 1 ? "" : "s")); o.value = String(n); if (n === loanW) o.selected = true; wk.appendChild(o); });
+      var owe = h("p", "note");
+      var go2 = h("button", "btn", "Borrow"); go2.type = "button";
+      var sure = false;
+      function sum(){
+        loanAmt = amt.value; loanW = Number(wk.value); sure = false; go2.className = "btn";
+        var n = Math.floor(Number(amt.value));
+        if (!(n >= 10)) { owe.textContent = ""; go2.textContent = "Borrow"; go2.disabled = true; return; }
+        var back = Math.ceil(Number((n * Math.pow(1.1, loanW)).toFixed(6)));
+        owe.textContent = "Borrow " + n.toLocaleString() + "p now, pay back " + back.toLocaleString() + "p by " + bDate(Date.now() + loanW * 7 * 86400000) + " (" + (back - n).toLocaleString() + "p interest)." + (n > b.loanLimit ? " That's over your limit." : "");
+        go2.textContent = "Borrow " + n.toLocaleString() + "p"; go2.disabled = n > b.loanLimit;
+      }
+      amt.oninput = sum; wk.onchange = sum;
+      go2.onclick = function(){
+        if (!sure) { sure = true; go2.className = "btn armed"; go2.textContent = "Sure? You'll owe " + owe.textContent.split("pay back ")[1].split(" by")[0]; return; }
+        go2.disabled = true;
+        call({ action:"bankLoan", amount: Math.floor(Number(amt.value)), weeks: loanW }).then(function(d){ loanAmt = ""; done(d, "🏦 Borrowed - remember to pay it back on time!"); },
+          function(e){ go2.disabled = false; toast(e.message, true); });
+      };
+      lb.appendChild(amt); lb.appendChild(wk); lb.appendChild(go2); lb.appendChild(owe);
+      host.appendChild(lb); sum();
+    }
+
+    /* statement */
+    if ((b.log || []).length) {
+      host.appendChild(h("h3", null, "Bank statement"));
+      var ul = h("ul", "stknews");
+      b.log.forEach(function(l){
+        var li = h("li"); li.appendChild(document.createTextNode((l.note || l.kind) + (l.amount ? " · " + Number(l.amount).toLocaleString() + "p" : "") + " · " + bDate(l.at)));
+        if (l.score) li.appendChild(h("small", null, " (score " + l.score + ")"));
+        ul.appendChild(li);
+      });
+      host.appendChild(ul);
+    }
+  }
+  draw();
+  loadBank().then(function(d){
+    if (!document.body.contains(host)) return;
+    if (!d) { host.textContent = ""; host.appendChild(h("p", "empty", "The bank isn't open yet - check back soon.")); return; }
+    draw();
+  });
+}
 function walletBank(v){
   /* advent calendar (December, or a countdown to it) */
   var advHost = h("div"); v.appendChild(advHost);
@@ -1032,6 +1207,8 @@ function walletBank(v){
   }
   call({ action:"advent" }).then(function(d){ BANK.adv = d; if (document.body.contains(advHost)) drawAdvent(); }, function(){});
 
+  bankSection(v);
+
   /* savings account */
   v.appendChild(h("h2", "sec", "🏦 Savings account"));
   v.appendChild(h("p", "lead", "Pence you put in here earn 1% interest every week (paid each Monday, up to 100p a week). Interest is paid on the least you had saved all week - so leave it in to earn."));
@@ -1059,10 +1236,35 @@ function walletBank(v){
     put.onclick = function(){ go(1); }; take.onclick = function(){ go(-1); };
     row.appendChild(inp); row.appendChild(put); row.appendChild(take);
     sh.appendChild(row);
+    /* Launchpad Pounds can be saved too: 1% a week, up to 3 Pounds a week */
+    if (typeof sv.balPounds === "number") {
+      sh.appendChild(h("p", "note", "🪙 Launchpad Pounds earn 1% a week too (up to " + (sv.capPounds || 3) + " Pounds a week)."));
+      var portL = h("div", "stkport");
+      [["Pounds saved", "🪙 " + sv.balPounds.toLocaleString()], ["Pounds to spend", "🪙 " + S.pounds.toLocaleString()], ["Next Monday's interest", "+🪙 " + (sv.nextPounds || 0)]]
+        .forEach(function(x){ var b = h("div"); b.appendChild(h("small", null, x[0])); b.appendChild(h("b", null, x[1])); portL.appendChild(b); });
+      sh.appendChild(portL);
+      var rowL = h("div", "saverow");
+      var inL = h("input"); inL.type = "number"; inL.min = "1"; inL.step = "1"; inL.placeholder = "Pounds"; inL.setAttribute("aria-label", "How many Launchpad Pounds");
+      var putL = h("button", "btn", "Put in"); putL.type = "button";
+      var takeL = h("button", "btn ghost", "Take out"); takeL.type = "button";
+      function goL(sign){
+        var n = Math.floor(Number(inL.value));
+        if (!(n > 0)) { inL.focus(); return; }
+        putL.disabled = takeL.disabled = true;
+        call({ action:"saveMovePounds", amount: sign * n }).then(function(d){
+          BANK.sav = d; S.pts = d.pts; if (typeof d.pounds === "number") S.pounds = d.pounds; paintChips(); drawSav();
+          toast(sign > 0 ? "🏦 Saved 🪙 " + n : "🏦 Took out 🪙 " + n);
+        }, function(e){ putL.disabled = takeL.disabled = false; toast(e.message, true); });
+      }
+      putL.onclick = function(){ goL(1); }; takeL.onclick = function(){ goL(-1); };
+      rowL.appendChild(inL); rowL.appendChild(putL); rowL.appendChild(takeL);
+      sh.appendChild(rowL);
+    }
     if ((sv.log || []).length) {
       var ul = h("ul", "stknews");
       sv.log.slice(0, 6).forEach(function(l){
-        ul.appendChild(h("li", null, (l.kind === "in" ? "Put in " : l.kind === "out" ? "Took out " : "✨ Interest ") + (l.kind === "out" ? "−" : "+") + l.amount + "p · " + new Date(l.at).toLocaleDateString([], { weekday:"short", day:"numeric", month:"short" })));
+        var lp = /£$/.test(l.kind), k = l.kind.replace("£", ""), amt = Math.abs(Number(l.amount)).toLocaleString();
+        ul.appendChild(h("li", null, (k === "in" ? "Put in " : k === "out" ? "Took out " : k === "bank" ? "🏦 Taken by the bank " : "✨ Interest ") + (k === "out" || k === "bank" ? "−" : "+") + (lp ? "🪙 " + amt : amt + "p") + " · " + new Date(l.at).toLocaleDateString([], { weekday:"short", day:"numeric", month:"short" })));
       });
       sh.appendChild(ul);
     }
@@ -1416,7 +1618,12 @@ function tabAch(v){
 /* ---------- the Stock Market: shares in made-up companies ----------
    Prices are worked out on the server every 15 minutes; nobody (not even
    this page) can see what they'll be next. */
-var STK = { data:null, sel:null, range:"day", qty:1, armed:null, clock:null };
+var STK = { data:null, sel:null, range:"day", qty:1, armed:null, clock:null, cur:"p" };
+/* Shares can be bought with pence, or with Launchpad Pounds (a Pound counts as 40p, rounded up). */
+function stkLP(){ return STK.cur === "pounds" && STK.data && typeof STK.data.pounds === "number"; }
+function stkPx(c){ return stkLP() ? Math.max(1, Math.ceil(c.price / (STK.data.poundP || 40))) : c.price; }
+function stkBal(){ return stkLP() ? STK.data.pounds : S.pts; }
+function stkM(n){ return stkLP() ? "🪙 " + Number(n).toLocaleString() : Number(n).toLocaleString() + "p"; }
 function pct(a, b){ return b ? Math.round(1000 * (a - b) / b) / 10 : 0; }
 function signed(n, unit){ return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n).toLocaleString() + (unit || ""); }
 function chartSvg(arr, cls, big){
@@ -1440,14 +1647,23 @@ function tabStocks(v){
     call({ action:"stocks" }).then(function(d){ STK.data = d; if (typeof d.pts === "number") { S.pts = d.pts; paintChips(); } if (document.body.contains(host)) draw(); })
       .catch(function(e){ host.textContent = ""; host.appendChild(h("p", "empty", e.message)); });
   }
-  function held(sym){ var r = (STK.data.holdings || []).filter(function(x){ return x.sym === sym; })[0]; return r || { shares:0, spent:0 }; }
+  function held(sym){ var r = ((stkLP() ? STK.data.holdingsPounds : STK.data.holdings) || []).filter(function(x){ return x.sym === sym; })[0]; return r || { shares:0, spent:0 }; }
   function draw(){
     var d = STK.data; host.textContent = "";
+    if (typeof d.pounds === "number") {
+      var cs = h("div", "curswitch"); cs.setAttribute("role", "group"); cs.setAttribute("aria-label", "Pay for shares with");
+      [["p", "Pence"], ["pounds", "🪙 Pounds"]].forEach(function(x){
+        var b = h("button", null, x[1]); b.type = "button"; b.setAttribute("aria-pressed", STK.cur === x[0] ? "true" : "false");
+        b.onclick = function(){ STK.cur = x[0]; STK.armed = null; STK.qty = 1; draw(); }; cs.appendChild(b);
+      });
+      host.appendChild(cs);
+      if (stkLP()) host.appendChild(h("p", "note", "Paying with Launchpad Pounds: each share costs its pence price ÷ " + (d.poundP || 40) + ", rounded up. Pound shares are kept separately from pence shares."));
+    }
     var worth = 0, spent = 0;
-    d.companies.forEach(function(c){ var hd = held(c.sym); worth += hd.shares * c.price; spent += Number(hd.spent); });
+    d.companies.forEach(function(c){ var hd = held(c.sym); worth += hd.shares * stkPx(c); spent += Number(hd.spent); });
     var port = h("div", "stkport");
-    [["Your pence", S.pts.toLocaleString() + "p", ""], ["Your shares are worth", worth.toLocaleString() + "p", ""],
-     ["Profit / loss", signed(worth - spent, "p"), worth - spent > 0 ? "up" : worth - spent < 0 ? "down" : ""], ["Everything together", (S.pts + worth).toLocaleString() + "p", ""]]
+    [[stkLP() ? "Your Pounds" : "Your pence", stkM(stkBal()), ""], ["Your shares are worth", stkM(worth), ""],
+     ["Profit / loss", signed(worth - spent, stkLP() ? " Pounds" : "p"), worth - spent > 0 ? "up" : worth - spent < 0 ? "down" : ""], ["Everything together", stkM(stkBal() + worth), ""]]
       .forEach(function(x){ var b = h("div"); b.appendChild(h("small", null, x[0])); b.appendChild(h("b", x[2], x[1])); port.appendChild(b); });
     host.appendChild(port);
     var clk = h("p", "stkclock"); host.appendChild(clk);
@@ -1468,7 +1684,7 @@ function tabStocks(v){
       nm.appendChild(h("small", null, c.sym + " · " + c.sector + (c.div ? " · 💷 " + (c.div * 100).toFixed(1) + "% a week" : "") + (hd.shares ? " · you have " + hd.shares.toLocaleString() : "")));
       row.appendChild(nm); row.appendChild(chartSvg(c.day, "spark"));
       var px = h("span", "stkpx"), ch = pct(c.price, c.dayAgo);
-      px.appendChild(h("b", null, c.price.toLocaleString() + "p")); px.appendChild(h("small", ch > 0 ? "up" : ch < 0 ? "down" : "", (ch > 0 ? "▲ " : ch < 0 ? "▼ " : "") + Math.abs(ch) + "% today"));
+      px.appendChild(h("b", null, stkM(stkPx(c)))); px.appendChild(h("small", ch > 0 ? "up" : ch < 0 ? "down" : "", (ch > 0 ? "▲ " : ch < 0 ? "▼ " : "") + Math.abs(ch) + "% today"));
       row.appendChild(px);
       row.setAttribute("aria-label", c.name + ", " + c.price + " pence, " + (ch >= 0 ? "up " : "down ") + Math.abs(ch) + " percent today");
       row.onclick = function(){ STK.sel = STK.sel === c.sym ? null : c.sym; STK.armed = null; STK.qty = 1; draw(); };
@@ -1496,7 +1712,8 @@ function tabStocks(v){
       var tl = h("ul", "stknews");
       d.trades.slice(0, 8).forEach(function(t){
         var c = d.companies.filter(function(x){ return x.sym === t.sym; })[0];
-        tl.appendChild(h("li", null, (t.shares > 0 ? "Bought " : "Sold ") + Math.abs(t.shares) + " " + (c ? c.name : t.sym) + " at " + t.price + "p = " + (Math.abs(t.shares) * t.price).toLocaleString() + "p · " + new Date(t.at).toLocaleString([], { weekday:"short", hour:"2-digit", minute:"2-digit" })));
+        var tp = t.cur === "pounds", tm = function(n){ return tp ? "🪙 " + Number(n).toLocaleString() : Number(n).toLocaleString() + "p"; };
+        tl.appendChild(h("li", null, (t.shares > 0 ? "Bought " : "Sold ") + Math.abs(t.shares) + " " + (c ? c.name : t.sym) + " at " + tm(t.price) + " = " + tm(Math.abs(t.shares) * t.price) + " · " + new Date(t.at).toLocaleString([], { weekday:"short", hour:"2-digit", minute:"2-digit" })));
       });
       host.appendChild(tl);
     }
@@ -1532,9 +1749,9 @@ function tabStocks(v){
     var ax = h("div", "stkaxis"); ax.appendChild(h("span", null, { day:"24 hours ago", week:"7 days ago", month:"30 days ago" }[STK.range]));
     ax.appendChild(h("span", null, "low " + Math.min.apply(null, arr) + "p · high " + Math.max.apply(null, arr) + "p")); ax.appendChild(h("span", null, "now")); box.appendChild(ax);
     if (hd.shares) {
-      var val = hd.shares * c.price, pl = val - Number(hd.spent);
-      var own = h("p", "note"); own.appendChild(document.createTextNode("You have " + hd.shares.toLocaleString() + " share" + (hd.shares === 1 ? "" : "s") + ", worth " + val.toLocaleString() + "p (you paid " + Number(hd.spent).toLocaleString() + "p) - "));
-      own.appendChild(h("b", pl > 0 ? "up" : pl < 0 ? "down" : "", pl === 0 ? "even" : signed(pl, "p") + (pl > 0 ? " profit" : " loss"))); box.appendChild(own);
+      var val = hd.shares * stkPx(c), pl = val - Number(hd.spent);
+      var own = h("p", "note"); own.appendChild(document.createTextNode("You have " + hd.shares.toLocaleString() + " share" + (hd.shares === 1 ? "" : "s") + (stkLP() ? " bought with Pounds" : "") + ", worth " + stkM(val) + " (you paid " + stkM(hd.spent) + ") - "));
+      own.appendChild(h("b", pl > 0 ? "up" : pl < 0 ? "down" : "", pl === 0 ? "even" : signed(pl, stkLP() ? " Pounds" : "p") + (pl > 0 ? " profit" : " loss"))); box.appendChild(own);
     }
     var bx = h("div", "stkbuy");
     var q = h("input"); q.type = "number"; q.min = "1"; q.step = "1"; q.value = String(STK.qty); q.setAttribute("aria-label", "How many shares");
@@ -1543,7 +1760,7 @@ function tabStocks(v){
     q.oninput = function(){ STK.qty = Math.max(1, Math.min(100000000, Math.floor(Number(q.value)) || 1)); STK.armed = null; paint(); };
     bx.appendChild(q);
     [1, 10, 100].forEach(function(n){ var b = h("button", "stkq", "×" + n); b.type = "button"; b.onclick = function(){ setQ(n); }; bx.appendChild(b); });
-    var mx = h("button", "stkq", "Max I can buy"); mx.type = "button"; mx.onclick = function(){ setQ(Math.floor(S.pts / c.price)); }; bx.appendChild(mx);
+    var mx = h("button", "stkq", "Max I can buy"); mx.type = "button"; mx.onclick = function(){ setQ(Math.floor(stkBal() / stkPx(c))); }; bx.appendChild(mx);
     if (hd.shares) { var all = h("button", "stkq", "All mine"); all.type = "button"; all.onclick = function(){ setQ(hd.shares); }; bx.appendChild(all); }
     box.appendChild(bx);
     var acts = h("div", "acts"); acts.style.marginTop = "10px";
@@ -1551,22 +1768,23 @@ function tabStocks(v){
     var sell = h("button", "btn ghost"); sell.type = "button";
     acts.appendChild(buy); acts.appendChild(sell); box.appendChild(acts); box.appendChild(cost);
     function paint(){
-      var tot = STK.qty * c.price;
-      buy.textContent = STK.armed === "buy" ? "Sure? Buy for " + tot.toLocaleString() + "p" : "Buy " + STK.qty.toLocaleString();
-      sell.textContent = STK.armed === "sell" ? "Sure? Sell for " + tot.toLocaleString() + "p" : "Sell " + STK.qty.toLocaleString();
+      var px = stkPx(c), tot = STK.qty * px, bal = stkBal();
+      buy.textContent = STK.armed === "buy" ? "Sure? Buy for " + stkM(tot) : "Buy " + STK.qty.toLocaleString();
+      sell.textContent = STK.armed === "sell" ? "Sure? Sell for " + stkM(tot) : "Sell " + STK.qty.toLocaleString();
       buy.className = "btn" + (STK.armed === "buy" ? " armed" : ""); sell.className = "btn ghost" + (STK.armed === "sell" ? " armed" : "");
-      buy.disabled = tot > S.pts; sell.disabled = STK.qty > hd.shares;
-      cost.textContent = STK.qty.toLocaleString() + " × " + c.price + "p = " + tot.toLocaleString() + "p" + (tot > S.pts ? " - you have " + S.pts.toLocaleString() + "p" : "");
+      buy.disabled = tot > bal; sell.disabled = STK.qty > hd.shares;
+      cost.textContent = STK.qty.toLocaleString() + " × " + stkM(px) + " = " + stkM(tot) + (tot > bal ? " - you have " + stkM(bal) : "");
     }
     function go(side){
-      var tot = STK.qty * c.price;
-      /* a big buy (over half your pence) or selling at a loss asks twice */
-      var big = side === "buy" ? tot > S.pts / 2 : hd.shares && Number(hd.spent) / hd.shares > c.price;
+      var px = stkPx(c), tot = STK.qty * px, lp = stkLP();
+      /* a big buy (over half your money) or selling at a loss asks twice */
+      var big = side === "buy" ? tot > stkBal() / 2 : hd.shares && Number(hd.spent) / hd.shares > px;
       if (big && STK.armed !== side) { STK.armed = side; paint(); return; }
       buy.disabled = sell.disabled = true;
-      call({ action:"stockTrade", sym:c.sym, shares: side === "buy" ? STK.qty : -STK.qty }).then(function(d){
-        STK.data = d; STK.armed = null; S.pts = d.pts; paintChips();
-        toast((side === "buy" ? "Bought " : "Sold ") + STK.qty + " " + c.name + " share" + (STK.qty === 1 ? "" : "s") + " at " + d.price + "p.");
+      var req = { action:"stockTrade", sym:c.sym, shares: side === "buy" ? STK.qty : -STK.qty }; if (lp) req.cur = "pounds";
+      call(req).then(function(d){
+        STK.data = d; STK.armed = null; S.pts = d.pts; if (lp && typeof d.pounds === "number") S.pounds = d.pounds; paintChips();
+        toast((side === "buy" ? "Bought " : "Sold ") + STK.qty + " " + c.name + " share" + (STK.qty === 1 ? "" : "s") + " at " + stkM(d.price) + ".");
         draw();
       }).catch(function(e){ toast(e.message, true); STK.armed = null; load(); });
     }
@@ -1630,8 +1848,12 @@ sb.auth.getSession().then(function(r){
     var tabs = h("nav", "tabs"); tabs.id = "tabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Shop sections"); m.appendChild(tabs);
     var v = h("section"); v.id = "view"; m.appendChild(v);
     var want = location.hash.slice(1); if (TABS.some(function(t){ return t[0] === want; })) view.tab = want;
+    if (want === "bank") view.tab = "wallet";
     paintChips(); paintHero(); render(); loadCounts();
+    if (want === "bank") openBank();
     call({ action:"stocks" }).then(function(d){ STK.data = d; STK.ok = true; render(); }, function(){});
+    /* the bank: reminders at the top from 5 days before a bill is due, and the card limit for "pay with card" */
+    loadBank().then(function(d){ if (d && view.tab !== "wallet") paintHero(); if (d && d.locked && !location.hash) openBank(); });
   });
   });
 }).catch(function(e){ gate((e && e.message) || "The shop couldn't open. Try again in a minute."); });
